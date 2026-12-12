@@ -1,47 +1,43 @@
 # FlightGear AIRAC Runway Merger & Navaid Sanitizer
 
-This utility automates the patching of modern AIRAC 1100-style `nav_AIRAC.dat` files for FlightGear.
+Patches AIRAC `nav_AIRAC.dat` files (both `1100+` and `810` `nav.dat` formats) against FlightGear's stock `apt.dat.gz` runway definitions.
 
-It resolves discrepancies between modern real-world runway designators (e.g., `28C`, `27R`) and stock scenery definitions in FlightGear's `apt.dat.gz` (e.g., `28`). By ensuring radio navaids (ILS, GS, DME, and Markers) properly bind to physical ground models, it prevents C++ database lookup failures and missing radio signals.
+It aligns runway designators (such as parallel suffixes or minor magnetic heading drift) and optionally removes unresolvable approach/marker rows so FlightGear binds valid navaids cleanly without `findAirportRunway` warnings.
 
 ---
 
 ## Technical Overview
 
-1. **Scenery Inspection:** Reads system `apt.dat.gz` in memory to build a dictionary of valid runway designators for every airport in the stock scenery database (parsing row code `100` indices `8` and `17`).
-2. **Navaid Reconciliation:** Evaluates ILS (`4`), Glide Slope (`6`), Outer/Middle/Inner Markers (`7`, `8`, `9`), and DME-ILS (`12`) records:
-   * **Suffix Stripping:** Converts designators like `28C` -> `28` if stock scenery omits parallel runway letters.
-   * **Magnetic Drift Alignment:** Matches nearby numeric headings (e.g., `27` -> `28`) within +/- 2 numbers.
-3. **Format Preservation:** Uses regex splitting (`re.split(r'(\s+)', line)`) to replace runway tokens without altering surrounding whitespace or column alignment.
+1. **Scenery Inspection:** Reads system `apt.dat.gz` to collect canonicalized runway identifiers per airport ICAO from row code `100` (indices `8` and `17`).
+2. **Format-Aware Navaid Reconciliation:** Evaluates approach and marker row codes `4` (ILS), `5` (LOC), `6` (GS), `7` (OM), `8` (MM), and `9` (IM) while leaving non-runway navaids such as VOR (`3`) and DME (`12`/`13`) untouched:
+   - **Canonicalization & Suffix Fallback:** Normalizes runway designators (e.g., zero-padding single digits, trimming `X`) and falls back to stripping parallel runway letters (`28C` -> `28`) when needed.
+   - **Magnetic Drift Alignment:** Matches nearby runway numbers within +/- 2 (~20 deg), accounting for 36/01 wrap-around.
+   - **Unmatched Row Filtering:** When `DROP_UNMATCHED_APPROACH_ROWS` is enabled, drops approach/marker rows (`4`–`9`) for airports or runways absent from stock `apt.dat` (matching FlightGear's runtime skip behavior while silencing warnings).
+3. **Format Preservation:** Uses `re.split(r'(\s+)', line)` to replace runway tokens in place without disturbing surrounding whitespace.
 
 ---
 
 ## Usage Instructions
 
 ### 1. File Placement
-Place your updated AIRAC navigation file (e.g., `earth_nav.dat`) in this directory (`docs/nav_merged_ILS/`) and rename it to:
+Place your source navigation file (e.g., `earth_nav.dat`) in `docs/nav_merged_ILS/` and rename it to:
 `nav_AIRAC.dat`
 
 ### 2. Run the Patch Script
-Execute the script from inside this directory:
-
 ```bash
 cd docs/nav_merged_ILS/
 python3 merge_and_clean_nav.py
-
 ```
 
 ### 3. Target Output
 
-The patched file is automatically deployed to `OUTPUT_FILE` (defined inside the script configuration):
+The patched file is written to `OUTPUT_FILE` (configured inside the script):
 `/mnt/data/games/Flightgear/NavData_Override/NavData/nav/nav.dat`
 
-*Note: Edit the `OUTPUT_DIR` variable inside `merge_and_clean_nav.py`.*
+Edit `OUTPUT_DIR` or `SOURCE_AIRAC_FILE` at the top of the script if your paths differ.
+
 ---
 
 ## Environment Variables
 
-The script uses sensible system defaults, but you can override paths via environment variables if needed:
-
-* `FG_ROOT`: FlightGear data directory (Default: `/usr/share/flightgear`)
-* `FG_HOME`: User configuration folder (Default: `~/.fgfs`)
+* `FG_ROOT`: FlightGear base data directory containing `Airports/apt.dat.gz` (Default: `/usr/share/flightgear`).
