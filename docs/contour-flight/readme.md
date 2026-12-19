@@ -50,6 +50,11 @@ Once the draft cache is populated, `contour_route.py` checks `briefing.lnmpln` f
 
 - **`LNM_DB`**, **`DB_URL`**, and **`DB_DIR`** are copied from the main project's `flight.conf`. Airport coordinate lookup checks `LNM_DB` first when present and falls back to `DB_URL` (reporting potential internet issues if resolution fails). `DB_DIR` sets the directory for briefing input and output files without creating empty directories on missing input.
 - **`default_cruise_alt_ft`**: Fallback cruise altitude in feet when neither a CLI argument nor a cruise altitude tag in the briefing file is provided (if set to `null` or omitted, no fallback altitude is assumed).
+- **`clearance_ft`** (default `500`): Minimum vertical distance in feet the route must keep above terrain. A grid cell is impassable if `terrain_elev_ft + clearance_ft >= cruise_altitude`.
+- **`horizontal_buffer_nm`** (default `0.25`): Horizontal radius in nautical miles around each path point scanned for terrain (0.25 nm ≈ 1,519 ft). Obstacles are effectively inflated by this radius.
+- **`grid_step`** (default `1`): Grid stride — check every Nth elevation cell. Higher values are faster but coarser; `1` is full resolution. Overridable via `--step`.
+- **`max_iters`** (default `150000`): Maximum Theta* search iterations before aborting with an error. Higher values allow more thorough searches on large grids; does not affect resolution. Overridable via `--max-iters`.
+- **`collinear_tol_deg`** (default `0.10`): Maximum bearing difference in degrees between consecutive corridor points within a leg for them to be merged into a single waypoint. Applied after each leg's Theta* search by `_merge_same_bearing`; anchor endpoints (leg start/goal) are never merged. Set to `0` to disable merging.
 
 ### Cruise Altitude Priority
 
@@ -58,7 +63,6 @@ When planning a route, starting cruise altitude is resolved in this order:
 1. **CLI argument** (e.g., `python contour_route.py 1500`)
 2. **Briefing file altitude** (`<CruisingAlt>` in `briefing.lnmpln` or `<altitude-ft>` in `briefing.fgfp`, if present) 
 3. **`default_cruise_alt_ft`** in `config.json`
-4. **`collinear_tol_deg`** (default `0.10`): Maximum bearing difference (in degrees) between consecutive corridor points within a leg to collapse redundant collinear waypoints. Anchor endpoints are never merged; set to `0` to disable merging.
 
 *Notes:*
 - *The terminal buffer floor check in `plan()` still runs afterward and automatically raises `cruise_alt` if required for departure/destination terrain clearance.*

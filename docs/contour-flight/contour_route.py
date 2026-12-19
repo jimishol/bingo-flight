@@ -194,7 +194,7 @@ def theta_star(start_rc, goal_rc, allowed_proxy, grid_step=1, max_iters=150000):
 
     raise RuntimeError(f"Theta* failed to find a valid path within {max_iters} iterations.")
 
-def get_terminal_min_alt(reader, coord, horizontal_buffer_nm, clearance):
+def get_terminal_min_alt(reader, coord, horizontal_buffer_nm, clearance_ft):
     """Scans the horizontal buffer around an airport to find its local terrain peak."""
     lon, lat = coord
     center_rc = lonlat_to_rowcol(lon, lat)
@@ -209,7 +209,7 @@ def get_terminal_min_alt(reader, coord, horizontal_buffer_nm, clearance):
             elev_ft = elev_m * M_TO_FT
             if elev_ft > max_elev_ft:
                 max_elev_ft = elev_ft
-    return max_elev_ft + clearance
+    return max_elev_ft + clearance_ft
 
 def _parse_float(value):
     if value is None:
@@ -271,7 +271,7 @@ def _filter_anchor_waypoints(waypoints):
         anchors.append((ident, lat, lon))
     return anchors
 
-def plan(globe_data_dir, A, B, cruise_altitude, clearance, horizontal_buffer_nm=0.25, grid_step=1, max_iters=150000, reader=None):
+def plan(globe_data_dir, A, B, cruise_altitude, clearance_ft, horizontal_buffer_nm=0.25, grid_step=1, max_iters=150000, reader=None):
     """Plans a terrain-aware route between A and B using feet and nautical miles."""
     if reader is None:
         reader = PythonGlobeReader(globe_data_dir)
@@ -299,8 +299,8 @@ def plan(globe_data_dir, A, B, cruise_altitude, clearance, horizontal_buffer_nm=
         return cell_elev_cache[rc]
 
     # Evaluate absolute minimum altitude required for departure & destination buffers
-    dep_min_alt = get_terminal_min_alt(reader, A, horizontal_buffer_nm, clearance)
-    dest_min_alt = get_terminal_min_alt(reader, B, horizontal_buffer_nm, clearance)
+    dep_min_alt = get_terminal_min_alt(reader, A, horizontal_buffer_nm, clearance_ft)
+    dest_min_alt = get_terminal_min_alt(reader, B, horizontal_buffer_nm, clearance_ft)
     required_floor = max(dep_min_alt, dest_min_alt)
 
     # Auto-override and round up to the nearest 100 ft if cruise altitude is too low
@@ -318,7 +318,7 @@ def plan(globe_data_dir, A, B, cruise_altitude, clearance, horizontal_buffer_nm=
             r, c = rc
             for dr, dc in buffer_offsets:
                 elev_ft = get_cell_elev_ft((r + dr, c + dc))
-                if elev_ft is None or (elev_ft + clearance) >= cruise_altitude:
+                if elev_ft is None or (elev_ft + clearance_ft) >= cruise_altitude:
                     passable_cache[rc] = False
                     return False
 
@@ -680,7 +680,7 @@ if __name__ == "__main__":
         print("Options:")
         print("  -h, --help          Show this help message and exit.")
         print("  --step, --grid-step Override grid_step from config.json (integer >= 1; higher = faster, coarser).")
-        print("  --max-iters         Override max_iters from config.json (integer >= 1; higher = slower, full grid resolution).")
+        print("  --max-iters         Override max_iters from config.json (integer >= 1; higher = more thorough search, slower worst case).")
         sys.exit(0)
 
     script_dir = os.path.dirname(os.path.abspath(__file__))
@@ -691,7 +691,7 @@ if __name__ == "__main__":
         config = json.load(f)
 
     globe_dir = os.path.expanduser(config["globe_data_dir"])
-    clearance = float(config.get("clearance", 500))
+    clearance_ft = float(config.get("clearance_ft", 500))
     horizontal_buffer_nm = float(config.get("horizontal_buffer_nm", 0.25))
     collinear_tol_deg = float(config.get("collinear_tol_deg", 0.10))
 
@@ -822,7 +822,7 @@ if __name__ == "__main__":
     print(
         f"Computing Theta* route from {ident_a} {start_coord} to {ident_b} {goal_coord} "
         f"at {cruise_alt:.0f} ft across {len(leg_coords) - 1} leg(s)\n"
-        f"(Vertical clearance: {clearance:.0f} ft, "
+        f"(Vertical clearance: {clearance_ft:.0f} ft, "
         f"Horizontal buffer: {horizontal_buffer_nm} nm, Grid step: {grid_step})..."
     )
 
@@ -843,7 +843,7 @@ if __name__ == "__main__":
                 A=leg_start,
                 B=leg_goal,
                 cruise_altitude=cruise_alt,
-                clearance=clearance,
+                clearance_ft=clearance_ft,
                 horizontal_buffer_nm=horizontal_buffer_nm,
                 grid_step=grid_step,
                 max_iters=max_iters,
