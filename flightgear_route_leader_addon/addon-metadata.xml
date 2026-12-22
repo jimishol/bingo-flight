@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<PropertyList>
+    <meta>
+        <file-type type="string">FlightGear add-on metadata</file-type>
+        <format-version type="int">1</format-version>
+    </meta>
+
+    <addon>
+        <identifier type="string">com.cholidis.flightgear.route-leader</identifier>
+        <name type="string">Route Leader</name>
+        <version type="string">0.1.0</version>
+
+        <authors>
+            <author>
+                <name type="string">Dimitrios Cholidis</name>
+                <email type="string"></email>
+                <url type="string">https://github.com/jimishol/bingo-flight/tree/main/flightgear_route_leader_addon</url>
+            </author>
+        </authors>
+
+        <short-description type="string">Renders a pace-car leader aircraft along the active route-manager flight plan.</short-description>
+
+        <long-description type="string">Route Leader places a basic low-poly or own-model leader aircraft ahead of the user on the active FlightGear route-manager flight plan using FGModelMgr, advancing at live smoothed groundspeed for turn and terrain anticipation on corridor routes.</long-description>
+
+        <license>
+            <designation type="string">GNU GPL version 3</designation>
+            <file type="string">LICENSE</file>
+        </license>
+
+        <min-FG-version type="string">2020.3.0</min-FG-version>
+        <max-FG-version type="string">none</max-FG-version>
+
+        <tags>
+            <tag type="string">navigation</tag>
+            <tag type="string">route</tag>
+            <tag type="string">utility</tag>
+        </tags>
+    </addon>
+</PropertyList>

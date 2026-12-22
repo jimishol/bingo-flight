@@ -1,0 +1,154 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<PropertyList>
+  <name>route-leader</name>
+  <layout>vbox</layout>
+  <default-padding>6</default-padding>
+
+  <group>
+    <layout>hbox</layout>
+    <text>
+      <label>Route Leader</label>
+      <halign>left</halign>
+    </text>
+    <empty><stretch>true</stretch></empty>
+  </group>
+
+  <hrule/>
+
+  <!-- Toggle Leader left, ON/OFF shifted right -->
+  <group>
+    <layout>hbox</layout>
+    <button>
+      <legend>Toggle Leader</legend>
+      <halign>left</halign>
+      <binding>
+        <command>nasal</command>
+        <script>
+          var p = "/addons/by-id/com.cholidis.flightgear.route-leader/active";
+          var cur = num(getprop(p) or 0);
+          setprop(p, cur ? 0 : 1);
+        </script>
+      </binding>
+    </button>
+    <empty>
+      <pref-width>8</pref-width>
+    </empty>
+    <text>
+      <label>OFF</label>
+      <halign>left</halign>
+      <property>/addons/by-id/com.cholidis.flightgear.route-leader/active-label</property>
+      <live>true</live>
+    </text>
+    <empty><stretch>true</stretch></empty>
+  </group>
+
+  <!-- Lead radius (nm) numeric input -->
+  <group>
+    <layout>hbox</layout>
+    <text>
+      <label>Lead radius (nm):</label>
+      <halign>left</halign>
+    </text>
+    <input>
+      <name>lead-radius-nm</name>
+      <width>70</width>
+      <property>/addons/by-id/com.cholidis.flightgear.route-leader/lead-radius-nm</property>
+      <live>true</live>
+      <binding>
+        <command>dialog-apply</command>
+        <object-name>lead-radius-nm</object-name>
+      </binding>
+      <binding>
+        <command>nasal</command>
+        <script>
+          var p = "/addons/by-id/com.cholidis.flightgear.route-leader/lead-radius-nm";
+          var min_p = "/addons/by-id/com.cholidis.flightgear.route-leader/min-lead-radius-nm";
+          var min_v = num(getprop(min_p));
+          if (min_v == nil) min_v = 0.01;
+          if (min_v &lt; 0) min_v = -min_v;
+          if (min_v &lt; 0.01) min_v = 0.01;
+          var v = num(getprop(p));
+          if (v == nil) {
+            setprop(p, min_v);
+          } else {
+            if (v &lt; 0) v = -v;
+            if (v &lt; min_v) setprop(p, min_v);
+          }
+        </script>
+      </binding>
+    </input>
+    <empty><stretch>true</stretch></empty>
+  </group>
+
+  <!-- Lead offset label + relative bounds on top, normalized slider + live value on the same row -->
+  <group>
+    <layout>vbox</layout>
+    <group>
+      <layout>hbox</layout>
+      <text>
+        <label>Lead offset (nm):</label>
+        <halign>left</halign>
+      </text>
+      <empty><stretch>true</stretch></empty>
+      <text>
+        <label>closer .. farther</label>
+      </text>
+    </group>
+    <group>
+      <layout>hbox</layout>
+      <slider>
+        <name>offset-slider</name>
+        <pref-width>190</pref-width>
+        <property>/addons/by-id/com.cholidis.flightgear.route-leader/offset-frac</property>
+        <min>-1.0</min>
+        <max>1.0</max>
+        <live>true</live>
+        <binding>
+          <command>dialog-apply</command>
+          <object-name>offset-slider</object-name>
+        </binding>
+      </slider>
+      <empty>
+        <pref-width>12</pref-width>
+      </empty>
+      <text>
+        <label>+0.00</label>
+        <format>%+.2f</format>
+        <property>/addons/by-id/com.cholidis.flightgear.route-leader/offset-nm</property>
+        <live>true</live>
+      </text>
+      <empty><stretch>true</stretch></empty>
+    </group>
+  </group>
+
+  <hrule/>
+
+  <!-- Live status line -->
+  <group>
+    <layout>hbox</layout>
+    <text>
+      <name>leader-status</name>
+      <label>idle</label>
+      <halign>left</halign>
+      <pref-width>240</pref-width>
+      <property>/addons/by-id/com.cholidis.flightgear.route-leader/status</property>
+      <live>true</live>
+    </text>
+    <empty><stretch>true</stretch></empty>
+  </group>
+
+  <hrule/>
+
+  <!-- Footer -->
+  <group>
+    <layout>hbox</layout>
+    <empty><stretch>true</stretch></empty>
+    <button>
+      <legend>Close</legend>
+      <key>Esc</key>
+      <binding>
+        <command>dialog-close</command>
+      </binding>
+    </button>
+  </group>
+</PropertyList>
