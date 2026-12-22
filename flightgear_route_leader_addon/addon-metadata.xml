@@ -20,7 +20,7 @@
 
         <short-description type="string">Renders a pace-car leader aircraft along the active route-manager flight plan.</short-description>
 
-        <long-description type="string">Route Leader places a basic low-poly or own-model leader aircraft ahead of the user on the active FlightGear route-manager flight plan using FGModelMgr, advancing at live smoothed groundspeed for turn and terrain anticipation on corridor routes.</long-description>
+        <long-description type="string">Route Leader places a low-poly leader aircraft ahead of the user along the active FlightGear route-manager flight plan via FGModelMgr, using a circle-segment lead radius, adjustable relative offset, leg-altitude interpolation, and waypoint-corner bank cues to give a live pace-car reference on corridor routes.</long-description>
 
         <license>
             <designation type="string">GNU GPL version 3</designation>

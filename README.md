@@ -308,6 +308,9 @@ If you fly within FlightGear and want to enhance or safeguard your flight enviro
 - **Contour-Flight Mountain Router**: A terrain-aware route planner using Theta* and GLOBE elevation data to weave low-level corridors around ridges and canyons, synchronizing `.lnmpln` and `.fgfp` draft plans in `DB_DIR`.
   👉 **[Contour-Flight Documentation](./docs/contour-flight/readme.md)**
 
+- **Route Leader Add-on**: An independent FlightGear add-on that renders a low-poly pace-car leader aircraft ahead of you along the active Route Manager flight plan via `FGModelMgr`, using a circle-segment lead radius, adjustable relative offset, leg-altitude interpolation, and waypoint-corner bank cues.
+  👉 **[Route Leader Add-on Documentation](./flightgear_route_leader_addon/README.md)**
+
 ---
 
 ## 🎯 Creating Custom Target Decks (`-c`)

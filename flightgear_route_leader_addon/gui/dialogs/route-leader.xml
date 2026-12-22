@@ -15,7 +15,6 @@
 
   <hrule/>
 
-  <!-- Toggle Leader left, ON/OFF shifted right -->
   <group>
     <layout>hbox</layout>
     <button>

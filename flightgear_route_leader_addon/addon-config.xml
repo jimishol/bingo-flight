@@ -11,13 +11,11 @@
         <offset-nm type="double">0.0</offset-nm>
         <status type="string">idle</status>
 
-        <!-- Placement, ground guard & model (NM / ft) -->
         <lead-radius-nm type="double">0.75</lead-radius-nm>
         <min-lead-radius-nm type="double">0.01</min-lead-radius-nm>
         <default-model-prop type="string">/sim/multiplay/default-model</default-model-prop>
         <fallback-model-path type="string">Models/Geometry/glider.ac</fallback-model-path>
         <model-node-name type="string">route-leader</model-node-name>
-        <trigger-key-code type="int">0</trigger-key-code>
 
         <!-- Cache & sampling (ft) -->
         <polyline-dedup-ft type="double">1.6</polyline-dedup-ft>
