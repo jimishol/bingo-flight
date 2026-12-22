@@ -13,8 +13,7 @@ It uses a circle–segment intersection at a configurable lead radius, an adjust
 
 ## Demo
 
-<!-- Replace the line below with your uploaded MP4 on GitHub -->
-[VIDEO_PLACEHOLDER: route-leader-peloponnese-3500ft.mp4]
+https://github.com/user-attachments/assets/f4f38c6b-2748-46c3-850c-be5e5e49bb72
 
 *Route Leader in action at 3,500 ft along a mountain corridor through the Peloponnese (`LG55` → `LGBL`).*
 
