@@ -30,6 +30,7 @@
         <max-pitch-deg type="double">5.0</max-pitch-deg>
         <climb-angle-deg type="double">4.5</climb-angle-deg>
         <descent-angle-deg type="double">3.0</descent-angle-deg>
+        <alt-band-ft type="double">250.0</alt-band-ft>
 
         <!-- Debug / live state (written by update_position()) -->
         <along-track-m type="double">0.0</along-track-m>

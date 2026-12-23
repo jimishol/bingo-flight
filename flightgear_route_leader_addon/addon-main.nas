@@ -642,12 +642,22 @@ var RouteLeader = {
         var ualt = num(getprop("/position/altitude-ft")) or 0.0;
         var alt_ft = me.interpolate_altitude(sample.dist_m, ualt);
 
+        var band_ft = math.max(1.0, math.abs(me.num_prop("alt-band-ft", 250.0)));
         var delta_ft = alt_ft - ualt;
-        var vert = "level";
-        if (delta_ft > 250.0) vert = sprintf("at +%.0fft", delta_ft);
-        elsif (delta_ft < -250.0) vert = sprintf("at %.0fft", delta_ft);
+        var abs_delta = math.abs(delta_ft);
 
-        var new_status = sprintf("Leader at %d o'clock, route %.0f%%, %s.", clock, covered_pct, vert);
+        var new_status = nil;
+        if (abs_delta <= band_ft) {
+            new_status = sprintf("Leader at %d o'clock, route %.0f%%.", clock, covered_pct);
+        } else {
+            var dir = (delta_ft > 0.0) ? "above" : "below";
+            if (abs_delta <= 2.0 * band_ft) {
+                new_status = sprintf("Leader at %d o'clock %s, route %.0f%%.", clock, dir, covered_pct);
+            } else {
+                new_status = sprintf("Leader at %d o'clock, a lot %s, route %.0f%%.", clock, dir, covered_pct);
+            }
+        }
+
         if (getprop(BASE_PROP ~ "/status") != new_status) {
             setprop(BASE_PROP ~ "/status", new_status);
         }

@@ -93,6 +93,9 @@ All properties live under `/addons/by-id/com.cholidis.flightgear.route-leader/`.
 | `corner-full-angle-deg` | double | `60.0` | Waypoint course change (deg) corresponding to full `max-bank-deg`. |
 | `max-bank-deg` | double | `30.0` | Maximum leader bank angle (deg) at route corners. |
 | `max-pitch-deg` | double | `5.0` | Maximum leader pitch angle (deg) for climbs and descents. |
+| `climb-angle-deg` | double | `4.5` | Fixed climb flight-path angle (deg) used for TOC-aware altitude profiling. |
+| `descent-angle-deg` | double | `3.0` | Fixed descent flight-path angle (deg) used for TOD-aware altitude profiling. |
+| `alt-band-ft` | double | `250.0` | Altitude deadband (ft); within `±alt-band-ft` is level, `1x–2x` is `above`/`below`, and beyond `2x` is `a lot above`/`below`. |
 
 *In `addon-main.nas`, the code fallback for `offset-factor` is `1.0` if the property is absent; `addon-config.xml` sets `2.0`.*
 
