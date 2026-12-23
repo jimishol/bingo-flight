@@ -361,7 +361,6 @@ var RouteLeader = {
         me.destroy_model_node();
         if (!keep_active) {
             me.active = 0;
-            setprop(BASE_PROP ~ "/active-label", "OFF");
             me.set_active_prop(0);
         }
         if (reason != nil and reason != "") {
@@ -421,7 +420,7 @@ var RouteLeader = {
 
             var cum_m = me.find_lead_cum_m();
             if (cum_m == nil) {
-                me.clear_leader_model("Searching: no route crossing ahead", 1);
+                me.clear_leader_model("Searching: no route crossing", 1);
                 return;
             }
 
@@ -469,24 +468,7 @@ var RouteLeader = {
         var n = size(me.points);
         if (n < 2) return nil;
 
-        if (dist_m < 0.0) {
-            var p0 = me.points[0];
-            var p1 = me.points[1];
-            var c0 = geo.Coord.new().set_latlon(p0.lat, p0.lon);
-            var c1 = geo.Coord.new().set_latlon(p1.lat, p1.lon);
-            var leg_bearing = c0.course_to(c1);
-            var back_bearing = norm_deg(leg_bearing + 180.0);
-            var ext_coord = geo.Coord.new().set_latlon(p0.lat, p0.lon);
-            ext_coord.apply_course_distance(back_bearing, -dist_m);
-            return {
-                lat: ext_coord.lat(),
-                lon: ext_coord.lon(),
-                bearing_deg: leg_bearing,
-                dist_m: dist_m
-            };
-        }
-
-        var d = math.min(dist_m, me.total_dist_m);
+        var d = clamp(dist_m, 0.0, me.total_dist_m);
 
         var lo = 0;
         var hi = n - 2;
@@ -594,19 +576,15 @@ var RouteLeader = {
 
         var cum_m = me.find_lead_cum_m();
         if (cum_m == nil) {
-            me.clear_leader_model("Searching: no route crossing ahead", 1);
+            me.clear_leader_model("Searching: no route crossing", 1);
             return nil;
         }
 
         var r_m = me.lead_radius_m();
         var factor = me.offset_factor();
         var frac = clamp(me.num_prop("offset-frac", 0.0), -1.0, 1.0);
-        var target_dist_m = math.max(0.0, cum_m + frac * factor * r_m);
-
-        if (me.total_dist_m > 0.0 and target_dist_m >= me.total_dist_m) {
-            me.clear_leader_model("End of route reached (armed)", 1);
-            return nil;
-        }
+        var raw_dist_m = cum_m + frac * factor * r_m;
+        var target_dist_m = clamp(raw_dist_m, 0.0, me.total_dist_m);
 
         var sample = me.sample_path(target_dist_m);
         if (sample == nil) return nil;
