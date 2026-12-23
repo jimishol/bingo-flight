@@ -28,6 +28,8 @@
         <corner-full-angle-deg type="double">60.0</corner-full-angle-deg>
         <max-bank-deg type="double">30.0</max-bank-deg>
         <max-pitch-deg type="double">5.0</max-pitch-deg>
+        <climb-angle-deg type="double">4.5</climb-angle-deg>
+        <descent-angle-deg type="double">3.0</descent-angle-deg>
 
         <!-- Debug / live state (written by update_position()) -->
         <along-track-m type="double">0.0</along-track-m>

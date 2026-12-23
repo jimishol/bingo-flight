@@ -61,12 +61,8 @@ var get_leg_alt_ft = func(leg) {
     if (leg == nil) return nil;
     var e = [];
     var alt = call(func { return leg.alt_cstr; }, nil, e);
-    if (size(e) or alt == nil or alt <= 0) {
-        e = [];
-        alt = call(func { return leg.altitude_ft; }, nil, e);
-        if (size(e)) alt = nil;
-    }
-    return (alt != nil and alt > 0) ? alt : nil;
+    if (size(e) or alt == nil or alt <= 0) return nil;
+    return alt;
 };
 
 var ground_elev_ft = func(lat, lon) {
@@ -504,6 +500,33 @@ var RouteLeader = {
         return fallback_ft;
     },
 
+    angle_alt_ft: func(d0, a0, d1, a1, dist_m, deg) {
+        var span_m = d1 - d0;
+        if (span_m <= 1e-3 or dist_m <= d0) return a0;
+        if (dist_m >= d1) return a1;
+
+        var delta_ft = a1 - a0;
+        if (math.abs(delta_ft) < 1.0) return a0;
+
+        var deg_clamped = clamp(math.abs(deg), 0.1, 45.0);
+        var slope_ft_per_m = FT_PER_M * math.tan(deg_clamped * DEG_TO_RAD);
+        var req_m = math.abs(delta_ft) / math.max(1e-6, slope_ft_per_m);
+
+        if (req_m >= span_m) {
+            return a0 + ((dist_m - d0) / span_m) * delta_ft;
+        }
+
+        if (delta_ft < 0.0) {
+            var tod_m = d1 - req_m;
+            if (dist_m <= tod_m) return a0;
+            return a0 - (dist_m - tod_m) * slope_ft_per_m;
+        } else {
+            var toc_m = d0 + req_m;
+            if (dist_m >= toc_m) return a1;
+            return a0 + (dist_m - d0) * slope_ft_per_m;
+        }
+    },
+
     interpolate_altitude: func(dist_m, fallback_ft) {
         var n = size(me.leg_dists);
         if (n == 0) return fallback_ft;
@@ -527,17 +550,20 @@ var RouteLeader = {
             var d1 = me.leg_dists[next_idx];
             var a0 = me.leg_alts[prev_idx];
             var a1 = me.leg_alts[next_idx];
-            var span = d1 - d0;
-            if (span > 1e-3) return a0 + ((dist_m - d0) / span) * (a1 - a0);
-            return a0;
+            var deg = (a1 >= a0)
+                ? me.num_prop("climb-angle-deg", 4.5)
+                : me.num_prop("descent-angle-deg", 3.0);
+            return me.angle_alt_ft(d0, a0, d1, a1, dist_m, deg);
         }
         if (prev_idx >= 0) return me.leg_alts[prev_idx];
         if (next_idx >= 0) {
             var d1 = me.leg_dists[next_idx];
             var a1 = me.leg_alts[next_idx];
             if (d1 > 1e-3 and dist_m < d1) {
-                var t = clamp(dist_m / d1, 0.0, 1.0);
-                return start_ft + t * (a1 - start_ft);
+                var deg = (a1 >= start_ft)
+                    ? me.num_prop("climb-angle-deg", 4.5)
+                    : me.num_prop("descent-angle-deg", 3.0);
+                return me.angle_alt_ft(0.0, start_ft, d1, a1, dist_m, deg);
             }
             return a1;
         }
