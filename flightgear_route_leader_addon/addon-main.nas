@@ -613,13 +613,18 @@ var RouteLeader = {
         setprop(BASE_PROP ~ "/along-track-m", target_dist_m);
         setprop(BASE_PROP ~ "/along-track-nm", shown_nm);
 
-        var new_status = sprintf("Leader at %d o'clock, covered %.0f%%.", clock, covered_pct);
+        var ualt = num(getprop("/position/altitude-ft")) or 0.0;
+        var alt_ft = me.interpolate_altitude(sample.dist_m, ualt);
+
+        var delta_ft = alt_ft - ualt;
+        var vert = "level";
+        if (delta_ft > 250.0) vert = sprintf("at +%.0fft", delta_ft);
+        elsif (delta_ft < -250.0) vert = sprintf("at %.0fft", delta_ft);
+
+        var new_status = sprintf("Leader at %d o'clock, route %.0f%%, %s.", clock, covered_pct, vert);
         if (getprop(BASE_PROP ~ "/status") != new_status) {
             setprop(BASE_PROP ~ "/status", new_status);
         }
-
-        var ualt = num(getprop("/position/altitude-ft")) or 0.0;
-        var alt_ft = me.interpolate_altitude(sample.dist_m, ualt);
 
         var look_ft = math.max(33.0, me.num_prop("pitch-window-ft", 656.0));
         var look_m = look_ft / FT_PER_M;
