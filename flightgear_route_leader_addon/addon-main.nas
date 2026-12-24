@@ -155,15 +155,22 @@ var RouteLeader = {
         return math.max(0.1, math.abs(me.num_prop("offset-factor", 1.0)));
     },
 
-    set_offset_zero: func() {
-        me.syncing_offset = 1;
-        setprop(BASE_PROP ~ "/offset-frac", 0.0);
-        setprop(BASE_PROP ~ "/offset-nm", 0.0);
-        me.syncing_offset = 0;
+    default_offset_frac: func() {
+        var r_nm = me.lead_radius_nm();
+        var denom = me.offset_factor() * r_nm;
+        if (denom <= 1e-6) return 0.0;
+
+        var raw_dist = getprop(BASE_PROP ~ "/default-distance-nm");
+        if (raw_dist == nil) return 0.0;
+
+        var d_nm = num(raw_dist);
+        if (d_nm == nil) return 0.0;
+
+        return clamp((d_nm - r_nm) / denom, -1.0, 1.0);
     },
 
-    sync_offset_from_frac: func(refresh=1) {
-        if (me.syncing_offset) return;
+    sync_offset_from_frac: func(refresh=1, force=0) {
+        if (me.syncing_offset and !force) return;
         me.syncing_offset = 1;
 
         var r_nm = me.lead_radius_nm();
@@ -174,6 +181,13 @@ var RouteLeader = {
 
         me.syncing_offset = 0;
         if (refresh) me.refresh_if_active();
+    },
+
+    apply_default_distance: func(refresh=0) {
+        me.syncing_offset = 1;
+        setprop(BASE_PROP ~ "/offset-frac", me.default_offset_frac());
+        me.syncing_offset = 0;
+        me.sync_offset_from_frac(refresh, 1);
     },
 
     set_status: func(msg) {
@@ -472,7 +486,7 @@ var RouteLeader = {
                 return;
             }
 
-            me.set_offset_zero();
+            me.apply_default_distance(0);
             me.create_model_node();
             me.update();
             ok = 1;
@@ -788,13 +802,13 @@ var RouteLeader = {
         if (me.running) {
             me.arrived_latched = 0;
             if (me.active) me.clear_leader_model("FDM reset - searching", 1);
-            me.set_offset_zero();
+            me.apply_default_distance(0);
             me.apply_timer_rate();
             return;
         }
         me.running = 1;
         me.arrived_latched = 0;
-        me.set_offset_zero();
+        me.apply_default_distance(0);
         me.apply_timer_rate();
         me.timer.start();
     },
@@ -825,7 +839,7 @@ var main = func(addon) {
     }, 0, 0);
 
     setlistener(BASE_PROP ~ "/lead-radius-nm", func {
-        if (leader != nil) leader.sync_offset_from_frac(1);
+        if (leader != nil) leader.apply_default_distance(1);
     }, 0, 0);
 
     setlistener(BASE_PROP ~ "/update-hz", func {
@@ -844,7 +858,6 @@ var main = func(addon) {
     setlistener("/sim/signals/fdm-initialized", func {
         if (leader != nil) {
             leader.start();
-            leader.sync_offset_from_frac(0);
         }
     }, 1, 0);
 
@@ -853,6 +866,6 @@ var main = func(addon) {
     }, 0, 0);
 
     setlistener(BASE_PROP ~ "/offset-factor", func {
-        if (leader != nil) leader.sync_offset_from_frac(1);
+        if (leader != nil) leader.apply_default_distance(1);
     }, 0, 0);
 };
