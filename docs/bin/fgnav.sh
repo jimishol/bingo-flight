@@ -8,7 +8,7 @@ python3 fgconnect.py -s &
 sleep 1
 
 # 2. Open Little Navmap in the foreground (blocking execution thread)
-cd "$HOME/games/flightgear-navigation_tools/LittleNavmap-linux-ubuntu-24.04-3.0.18" || exit 1
+cd "$HOME/games/flightgear-navigation_tools/LittleNavmap-linux-ubuntu-26.04-3.2.5" || exit 1
 ./littlenavmap "$HOME/.cache/flight_dispatch/briefing.lnmpln"
 
 # 3. Clean up telemetry hooks automatically upon map exit

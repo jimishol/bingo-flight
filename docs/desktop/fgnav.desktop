@@ -3,6 +3,7 @@ Type=Application
 Name=FG Navigation Suite
 Comment=Launch FlightGear telemetry bridge and LittleNavMap simultaneously
 Exec=sh -c "$HOME/.local/share/applications/fgnav.sh"
+#Below svg Icon can be found in LittleNavMap root folder.
 Icon=airplane
 Terminal=false
 Categories=Game;Simulation;
