@@ -119,6 +119,7 @@ var RouteLeader = {
         m.leg_dists = [];
         m.leg_alts = [];
         m.corners = [];
+        m.seg_bearings = [];
         m.dep_alt_seeded = 0;
         m.arr_alt_seeded = 0;
         m.arrived_latched = 0;
@@ -240,6 +241,21 @@ var RouteLeader = {
         }
     },
 
+    compute_seg_bearings: func() {
+        me.seg_bearings = [];
+        var n = size(me.points);
+        if (n < 2) return;
+
+        for (var i = 0; i < n - 1; i += 1) {
+            var a = me.points[i];
+            var b = me.points[i + 1];
+            var ca = geo.Coord.new().set_latlon(a.lat, a.lon);
+            var cb = geo.Coord.new().set_latlon(b.lat, b.lon);
+            var brg = (ca.distance_to(cb) > 1e-3) ? ca.course_to(cb) : 0.0;
+            append(me.seg_bearings, brg);
+        }
+    },
+
     seed_endpoint_alts: func(force_start=0, force_end=0) {
         var n_alts = size(me.leg_alts);
         var n_pts = size(me.points);
@@ -272,6 +288,7 @@ var RouteLeader = {
             me.leg_dists = [];
             me.leg_alts = [];
             me.corners = [];
+            me.seg_bearings = [];
             me.dep_alt_seeded = 0;
             me.arr_alt_seeded = 0;
             me.arrived_latched = 0;
@@ -295,6 +312,7 @@ var RouteLeader = {
         me.leg_dists = [];
         me.leg_alts = [];
         me.corners = [];
+        me.seg_bearings = [];
         me.dep_alt_seeded = 0;
         me.arr_alt_seeded = 0;
         me.arrived_latched = 0;
@@ -346,6 +364,7 @@ var RouteLeader = {
         me.total_dist_m = cum;
         me.seed_endpoint_alts(1, 1);
         me.build_corners(fp);
+        me.compute_seg_bearings();
         return (size(me.points) >= 2);
     },
 
@@ -516,9 +535,7 @@ var RouteLeader = {
         var lat = a.lat + t * (b.lat - a.lat);
         var lon = a.lon + t * (b.lon - a.lon);
 
-        var ca = geo.Coord.new().set_latlon(a.lat, a.lon);
-        var cb = geo.Coord.new().set_latlon(b.lat, b.lon);
-        var bearing = (ca.distance_to(cb) > 1e-3) ? ca.course_to(cb) : 0.0;
+        var bearing = (lo < size(me.seg_bearings)) ? me.seg_bearings[lo] : 0.0;
 
         return { lat: lat, lon: lon, bearing_deg: bearing, dist_m: d };
     },
