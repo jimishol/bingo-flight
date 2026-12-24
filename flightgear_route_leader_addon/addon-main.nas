@@ -114,11 +114,14 @@ var RouteLeader = {
         m.model_node = nil;
 
         m.plan_hash = "";
+        m.cache_reason = "";
         m.points = [];
         m.leg_dists = [];
         m.leg_alts = [];
         m.corners = [];
         m.dep_alt_seeded = 0;
+        m.arr_alt_seeded = 0;
+        m.arrived_latched = 0;
         m.total_dist_m = 0.0;
 
         m.timer = maketimer(0.1, m, func { me.update(); });
@@ -237,37 +240,70 @@ var RouteLeader = {
         }
     },
 
+    seed_endpoint_alts: func(force_start=0, force_end=0) {
+        var n_alts = size(me.leg_alts);
+        var n_pts = size(me.points);
+        if (n_alts == 0 or n_pts == 0) return;
+
+        if (force_start or !me.dep_alt_seeded) {
+            var g_start = ground_elev_ft(me.points[0].lat, me.points[0].lon);
+            if (g_start != nil) {
+                me.leg_alts[0] = g_start;
+                me.dep_alt_seeded = 1;
+            }
+        }
+
+        var last_idx = n_alts - 1;
+        if (force_end or !me.arr_alt_seeded) {
+            var end_pt = me.points[n_pts - 1];
+            var g_end = ground_elev_ft(end_pt.lat, end_pt.lon);
+            if (g_end != nil) {
+                me.leg_alts[last_idx] = g_end;
+                me.arr_alt_seeded = 1;
+            }
+        }
+    },
+
     ensure_cache: func() {
         var fp = flightplan();
-        if (fp == nil or fp.getPlanSize() < 2) {
+        var sz = (fp == nil) ? 0 : fp.getPlanSize();
+        if (fp == nil or sz < 3) {
             me.points = [];
             me.leg_dists = [];
             me.leg_alts = [];
             me.corners = [];
             me.dep_alt_seeded = 0;
+            me.arr_alt_seeded = 0;
+            me.arrived_latched = 0;
             me.total_dist_m = 0.0;
             me.plan_hash = "";
+            me.cache_reason = (sz > 0)
+                ? "Need at least 3 WPs for corridor profile"
+                : "Searching: waiting for flight plan";
             return 0;
         }
 
         var h = me.compute_plan_hash(fp);
         if (h == me.plan_hash and size(me.points) >= 2) {
+            me.cache_reason = "";
             return 1;
         }
 
         me.plan_hash = h;
+        me.cache_reason = "";
         me.points = [];
         me.leg_dists = [];
         me.leg_alts = [];
         me.corners = [];
         me.dep_alt_seeded = 0;
+        me.arr_alt_seeded = 0;
+        me.arrived_latched = 0;
         me.total_dist_m = 0.0;
 
         var dedup_ft = math.max(0.0, me.num_prop("polyline-dedup-ft", 1.6));
         var dedup_m = dedup_ft / FT_PER_M;
         var cum = 0.0;
         var prev_coord = nil;
-        var sz = fp.getPlanSize();
 
         for (var i = 0; i < sz; i += 1) {
             var leg = fp.getWP(i);
@@ -307,15 +343,8 @@ var RouteLeader = {
             append(me.leg_dists, cum);
         }
 
-        if (size(me.leg_alts) > 0 and me.leg_alts[0] == nil and size(me.points) > 0) {
-            var g = ground_elev_ft(me.points[0].lat, me.points[0].lon);
-            if (g != nil) {
-                me.leg_alts[0] = g;
-                me.dep_alt_seeded = 1;
-            }
-        }
-
         me.total_dist_m = cum;
+        me.seed_endpoint_alts(1, 1);
         me.build_corners(fp);
         return (size(me.points) >= 2);
     },
@@ -354,6 +383,7 @@ var RouteLeader = {
     },
 
     clear_leader_model: func(reason, keep_active=1) {
+        me.arrived_latched = 0;
         me.destroy_model_node();
         if (!keep_active) {
             me.active = 0;
@@ -366,6 +396,7 @@ var RouteLeader = {
 
     deactivate: func(reason, keep_intent=0) {
         me.active = 0;
+        me.arrived_latched = 0;
         me.destroy_model_node();
         setprop(BASE_PROP ~ "/active-label", "OFF");
         if (!keep_intent) {
@@ -407,10 +438,12 @@ var RouteLeader = {
         var err = [];
         call(func {
             me.active = 1;
+            me.arrived_latched = 0;
             me.set_active_prop(1);
 
             if (!me.ensure_cache()) {
-                me.clear_leader_model("Searching: waiting for flight plan", 1);
+                var reason = (me.cache_reason != "") ? me.cache_reason : "Searching: waiting for flight plan";
+                me.clear_leader_model(reason, 1);
                 return;
             }
 
@@ -453,7 +486,8 @@ var RouteLeader = {
         var new_hash = me.compute_plan_hash(fp);
         if (new_hash != old_hash) {
             if (!me.ensure_cache()) {
-                me.clear_leader_model("Searching: waiting for flight plan", 1);
+                var reason = (me.cache_reason != "") ? me.cache_reason : "Searching: waiting for flight plan";
+                me.clear_leader_model(reason, 1);
                 return;
             }
             me.update();
@@ -609,8 +643,22 @@ var RouteLeader = {
         var r_m = me.lead_radius_m();
         var factor = me.offset_factor();
         var frac = clamp(me.num_prop("offset-frac", 0.0), -1.0, 1.0);
-        var raw_dist_m = cum_m + frac * factor * r_m;
+
+        # Pulling the slider negative releases the arrival latch so the leader
+        # can scrub backward along the route (descending/landing on profile).
+        if (me.arrived_latched and frac < -1e-4) {
+            me.arrived_latched = 0;
+        }
+
+        var base_dist_m = me.arrived_latched ? me.total_dist_m : cum_m;
+        var raw_dist_m = base_dist_m + frac * factor * r_m;
         var target_dist_m = clamp(raw_dist_m, 0.0, me.total_dist_m);
+
+        # Latch at F once reached with non-negative offset; stays latched until
+        # a negative offset scrubs back or no circle crossing remains.
+        if (target_dist_m >= me.total_dist_m - 1.0 and frac >= -1e-4) {
+            me.arrived_latched = 1;
+        }
 
         var sample = me.sample_path(target_dist_m);
         if (sample == nil) return nil;
@@ -693,16 +741,13 @@ var RouteLeader = {
             return;
         }
         if (!me.ensure_cache()) {
-            me.destroy_model_node();
+            var reason = (me.cache_reason != "") ? me.cache_reason : "Searching: waiting for flight plan";
+            me.clear_leader_model(reason, 1);
             setprop(BASE_PROP ~ "/dbg", "cache-fail pts=" ~ size(me.points));
             return;
         }
-        if (!me.dep_alt_seeded and size(me.leg_alts) > 0 and me.leg_alts[0] == nil and size(me.points) > 0) {
-            var g = ground_elev_ft(me.points[0].lat, me.points[0].lon);
-            if (g != nil) {
-                me.leg_alts[0] = g;
-                me.dep_alt_seeded = 1;
-            }
+        if (!me.dep_alt_seeded or !me.arr_alt_seeded) {
+            me.seed_endpoint_alts(0, 0);
         }
         setprop(BASE_PROP ~ "/dbg", "ok");
 
@@ -724,12 +769,14 @@ var RouteLeader = {
 
     start: func() {
         if (me.running) {
+            me.arrived_latched = 0;
             if (me.active) me.clear_leader_model("FDM reset - searching", 1);
             me.set_offset_zero();
             me.apply_timer_rate();
             return;
         }
         me.running = 1;
+        me.arrived_latched = 0;
         me.set_offset_zero();
         me.apply_timer_rate();
         me.timer.start();
