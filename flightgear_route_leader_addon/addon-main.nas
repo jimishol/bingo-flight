@@ -112,7 +112,6 @@ var RouteLeader = {
         m.syncing_offset = 0;
 
         m.repositioning = 0;
-        m.reinit_pending_place = 0;
 
         m.model_node = nil;
 
@@ -459,7 +458,6 @@ var RouteLeader = {
 
     deactivate: func(reason, keep_intent=0) {
         me.active = 0;
-        me.reinit_pending_place = 0;
         me.reset_episode();
         me.destroy_model_node();
         setprop(BASE_PROP ~ "/active-label", "OFF");
@@ -474,7 +472,6 @@ var RouteLeader = {
     on_reinit_signal: func(is_starting) {
         if (is_starting) {
             me.repositioning = 1;
-            me.reinit_pending_place = 0;
             if (me.active) {
                 me.deactivate("Repositioning - leader turned off");
             } else {
@@ -552,6 +549,8 @@ var RouteLeader = {
             me.in_episode = 1;
             me.apply_default_distance(0);
             var start_c = candidates[size(candidates) - 1];
+            me.anchor_a_m = nil;
+            me.anchor_b_m = start_c;
             me.last_raw_cum_m = start_c;
             me.held_at_end = (me.total_dist_m - start_c <= 1.0) ? 1 : 0;
             return start_c;
@@ -589,6 +588,30 @@ var RouteLeader = {
                 }
             }
             chosen = best;
+        } elsif (me.anchor_a_m != nil and me.anchor_b_m != nil and size(candidates) > 1) {
+            var pt_a = me.sample_path(me.anchor_a_m);
+            var pt_b = me.sample_path(me.anchor_b_m);
+            var best_score = -2.0;
+            var best_c = chosen;
+            foreach (var c; candidates) {
+                if (math.abs(c - me.anchor_b_m) < 1e-3) continue;
+                var score = me.vec_alignment(pt_a, pt_b, pt_b, me.sample_path(c));
+                if (score > best_score + 1e-4 or (math.abs(score - best_score) <= 1e-4 and c > best_c)) {
+                    best_score = score;
+                    best_c = c;
+                }
+            }
+            if (best_score > -1.5) {
+                chosen = best_c;
+            }
+        }
+
+        var min_sep_m = math.max(1.0, math.abs(me.num_prop("anchor-min-sep-m", 5.0)));
+        if (me.anchor_b_m == nil) {
+            me.anchor_b_m = chosen;
+        } elsif (math.abs(chosen - me.anchor_b_m) >= min_sep_m) {
+            me.anchor_a_m = me.anchor_b_m;
+            me.anchor_b_m = chosen;
         }
 
         me.last_raw_cum_m = chosen;
@@ -603,7 +626,6 @@ var RouteLeader = {
         var err = [];
         call(func {
             me.active = 1;
-            me.reinit_pending_place = 0;
             me.reset_episode();
             me.set_active_prop(1);
 
@@ -635,28 +657,6 @@ var RouteLeader = {
     refresh_if_active: func() {
         if (me.active and !me.repositioning) {
             me.update_position();
-        }
-    },
-
-    on_plan_changed: func() {
-        if (!getprop(BASE_PROP ~ "/active")) return;
-
-        if (!me.active) {
-            me.activate_or_place();
-            return;
-        }
-
-        var old_hash = me.plan_hash;
-        var fp = flightplan();
-        var new_hash = me.compute_plan_hash(fp);
-        if (new_hash != old_hash) {
-            me.plan_hash = "";
-            if (me.active) {
-                me.deactivate("Flight plan changed - leader turned off");
-            } else {
-                me.reset_episode();
-                me.destroy_model_node();
-            }
         }
     },
 
@@ -954,7 +954,6 @@ var RouteLeader = {
     stop: func() {
         me.running = 0;
         me.repositioning = 0;
-        me.reinit_pending_place = 0;
         if (me.timer != nil) me.timer.stop();
         me.deactivate("Stopped");
     }
