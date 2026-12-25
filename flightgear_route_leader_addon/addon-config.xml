@@ -20,6 +20,7 @@
         <!-- Episode anchoring & jump guards -->
         <anchor-min-sep-m type="double">5.0</anchor-min-sep-m>
         <episode-max-jump-nm type="double">0.0</episode-max-jump-nm>
+        <slow-speed-kt type="double">5.0</slow-speed-kt>
 
         <!-- Cache & sampling (ft) -->
         <polyline-dedup-ft type="double">1.6</polyline-dedup-ft>

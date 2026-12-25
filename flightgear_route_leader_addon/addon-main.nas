@@ -540,15 +540,25 @@ var RouteLeader = {
     select_episode_raw_cum_m: func(candidates) {
         if (candidates == nil or size(candidates) == 0) return nil;
 
+        var slow_kt = math.max(0.0, math.abs(me.num_prop("slow-speed-kt", 5.0)));
         var gs_kt = num(getprop("/velocities/groundspeed-kt"));
         if (gs_kt == nil) gs_kt = 0.0;
-        var slow = (math.abs(gs_kt) <= 5.0);
+        var slow = (math.abs(gs_kt) < slow_kt);
+
+        var max_jump_m = me.episode_max_jump_m();
+        var min_sep_m = math.max(1.0, math.abs(me.num_prop("anchor-min-sep-m", 5.0)));
 
         # Fresh episode start (offset resets to default)
         if (!me.in_episode) {
             me.in_episode = 1;
             me.apply_default_distance(0);
             var start_c = candidates[size(candidates) - 1];
+            if (slow and me.total_dist_m > 1e-3) {
+                var half_dist_m = 0.5 * me.total_dist_m;
+                if (candidates[0] < half_dist_m) {
+                    start_c = candidates[0];
+                }
+            }
             me.anchor_a_m = nil;
             me.anchor_b_m = start_c;
             me.last_raw_cum_m = start_c;
@@ -572,41 +582,74 @@ var RouteLeader = {
             me.held_at_end = 0;
         }
 
-        var chosen = candidates[size(candidates) - 1];
+        # Keep only non-jump candidates relative to B; if none qualify, hold AB and B
+        var near_b = [];
+        if (me.anchor_b_m != nil) {
+            foreach (var c; candidates) {
+                if (math.abs(c - me.anchor_b_m) <= max_jump_m) {
+                    append(near_b, c);
+                }
+            }
+        } else {
+            near_b = candidates;
+        }
+
+        if (size(near_b) == 0) {
+            return (me.last_raw_cum_m != nil) ? me.last_raw_cum_m : me.anchor_b_m;
+        }
+
+        var chosen = near_b[size(near_b) - 1];
 
         if (slow and me.total_dist_m > 1e-3) {
             var half_dist_m = 0.5 * me.total_dist_m;
-            var first = candidates[0];
-            var low_mode = (first < half_dist_m) ? 1 : 0;
-            var best = first;
+            var cover_ref_m = (me.anchor_b_m != nil) ? me.anchor_b_m : near_b[0];
+            var low_mode = (cover_ref_m < half_dist_m) ? 1 : 0;
+            chosen = low_mode ? near_b[0] : near_b[size(near_b) - 1];
+        } elsif (me.anchor_a_m == nil and me.anchor_b_m != nil) {
+            var best_fwd = nil;
+            var best_any = near_b[0];
+            var best_any_d = math.abs(best_any - me.anchor_b_m);
+            foreach (var c; near_b) {
+                if (c >= me.anchor_b_m and (best_fwd == nil or c < best_fwd)) {
+                    best_fwd = c;
+                }
+                var d = math.abs(c - me.anchor_b_m);
+                if (d < best_any_d) {
+                    best_any_d = d;
+                    best_any = c;
+                }
+            }
+            chosen = (best_fwd != nil) ? best_fwd : best_any;
+        } elsif (me.anchor_a_m != nil and me.anchor_b_m != nil) {
+            if (size(near_b) == 1) {
+                chosen = near_b[0];
+            } else {
+                var pt_a = me.sample_path(me.anchor_a_m);
+                var pt_b = me.sample_path(me.anchor_b_m);
+                var has_at_b = 0;
+                var best_score = -2.0;
+                var best_c = nil;
 
-            foreach (var c; candidates) {
-                if (low_mode) {
-                    if (c < half_dist_m and c < best) best = c;
+                foreach (var c; near_b) {
+                    if (math.abs(c - me.anchor_b_m) < 1e-3) {
+                        has_at_b = 1;
+                        continue;
+                    }
+                    var score = me.vec_alignment(pt_a, pt_b, pt_b, me.sample_path(c));
+                    if (best_c == nil or score > best_score + 1e-4 or (math.abs(score - best_score) <= 1e-4 and c > best_c)) {
+                        best_score = score;
+                        best_c = c;
+                    }
+                }
+
+                if (best_c != nil and best_score > -1.5 and (!has_at_b or best_score > 0.0)) {
+                    chosen = best_c;
                 } else {
-                    if (c >= half_dist_m and c > best) best = c;
+                    return (me.last_raw_cum_m != nil) ? me.last_raw_cum_m : me.anchor_b_m;
                 }
-            }
-            chosen = best;
-        } elsif (me.anchor_a_m != nil and me.anchor_b_m != nil and size(candidates) > 1) {
-            var pt_a = me.sample_path(me.anchor_a_m);
-            var pt_b = me.sample_path(me.anchor_b_m);
-            var best_score = -2.0;
-            var best_c = chosen;
-            foreach (var c; candidates) {
-                if (math.abs(c - me.anchor_b_m) < 1e-3) continue;
-                var score = me.vec_alignment(pt_a, pt_b, pt_b, me.sample_path(c));
-                if (score > best_score + 1e-4 or (math.abs(score - best_score) <= 1e-4 and c > best_c)) {
-                    best_score = score;
-                    best_c = c;
-                }
-            }
-            if (best_score > -1.5) {
-                chosen = best_c;
             }
         }
 
-        var min_sep_m = math.max(1.0, math.abs(me.num_prop("anchor-min-sep-m", 5.0)));
         if (me.anchor_b_m == nil) {
             me.anchor_b_m = chosen;
         } elsif (math.abs(chosen - me.anchor_b_m) >= min_sep_m) {
@@ -978,7 +1021,10 @@ var main = func(addon) {
     }, 0, 0);
 
     setlistener(BASE_PROP ~ "/lead-radius-nm", func {
-        if (leader != nil) leader.apply_default_distance(1);
+        if (leader != nil) {
+            leader.reset_episode();
+            leader.apply_default_distance(1);
+        }
     }, 0, 0);
 
     setlistener(BASE_PROP ~ "/update-hz", func {

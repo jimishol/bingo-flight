@@ -5,7 +5,7 @@ An independent [FlightGear](https://www.flightgear.org/) add-on (part of the [bi
 It uses a circle–segment intersection at a configurable lead radius, an adjustable relative offset slider, leg-altitude interpolation, and waypoint-corner bank cues to give you a live visual reference on corridor routes.
 
 - **Add-on ID:** `com.cholidis.flightgear.route-leader`
-- **Version:** `0.9.0`
+- **Version:** `0.9.2`
 - **Minimum FlightGear Version:** `2020.3.0`
 - **License:** GNU GPL v3 (`LICENSE`)
 
@@ -23,9 +23,9 @@ https://github.com/user-attachments/assets/f4f38c6b-2748-46c3-850c-be5e5e49bb72
 
 ## Features
 
-- **Circle–Segment Lead Placement:** Collects deduplicated intersections between a circle of radius `lead-radius-nm` and the active Route Manager polyline, holding at the route end when only backward crossings remain and using a `50%` split scan at low groundspeed (`<= 5 kt`).
-- **Adjustable Relative Offset:** Scrub the leader closer or farther along the route around the lead radius using the normalized `offset-frac` slider (`-1.0` to `+1.0`, scaled by `offset-factor`).
-- **Leg-Altitude Interpolation:** Smoothly interpolates the leader's elevation from route-manager waypoint altitude constraints (`alt_cstr` / `altitude_ft`), with departure ground-elevation seeding when the first leg has no altitude.
+- **Circle–Segment Lead Placement:** Collects deduplicated intersections between a circle of radius `lead-radius-nm` and the active Route Manager polyline. Below `slow-speed-kt` (`5.0 kt` default), picks the earliest candidate at `< 50%` route cover (based on candidate/`B`) or the latest at `>= 50%`; at `>= slow-speed-kt`, prefers the candidate `C` whose `B → C` direction best aligns with `A → B` (`anchor-min-sep-m`). Enforces a jump cap (`episode-max-jump-nm`, defaulting to `lead-radius-nm`) that holds `AB` and `B` rather than jumping, and holds at the route end when only backward crossings remain.
+- **Adjustable Relative Offset:** Scrub the leader closer or farther along the route around the selected intersection using the normalized `offset-frac` slider (`-1.0` to `+1.0`, scaled by `offset-factor`).
+- **Leg-Altitude Interpolation:** Smoothly interpolates the leader's elevation from route-manager waypoint altitude constraints (`alt_cstr`) using TOC/TOD climb and descent angles (`climb-angle-deg` / `descent-angle-deg`), with ground-elevation seeding at departure and arrival endpoints.
 - **Pitch & Corner-Bank Cues:** Computes a gentle look-ahead pitch from the interpolated altitude gradient and banks smoothly approaching waypoint turns (within `0.25 NM` of each corner).
 - **Live Status & Clock Bearing:** Displays the leader's relative clock position and percentage of the route covered inside the settings dialog.
 - **Zero External Dependencies:** Pure Nasal + FlightGear PropertyList XML using `FGModelMgr` (`/models/model`).
@@ -63,13 +63,13 @@ fgfs --addon=/path/to/bingo-flight/flightgear_route_leader_addon
 
 ## Usage
 
-1. Load a flight plan with at least 2 waypoints in FlightGear's Route Manager (**Autopilot → Route Manager**).
+1. Load a flight plan with at least 3 waypoints in FlightGear's Route Manager (**Autopilot → Route Manager**).
 2. Open **Route Leader → Settings** from the FlightGear menu bar.
 3. Click **Toggle Leader** to activate (`ACTIVE`) or deactivate (`OFF`) the leader model.
 4. Adjust **Lead radius (nm)** (minimum `0.01 NM`, default `0.75 NM`) to set the search circle around your aircraft.
 5. Scrub the **Lead offset (nm)** slider (`closer .. farther`) to fine-tune the leader's along-track position.
 
-> **Note on Offset Behavior:** Activating the leader, triggering an FDM init/reset, or changing `lead-radius-nm` or `offset-factor` re-applies `default-distance-nm` to compute `offset-frac` (clamped to `[-1.0, 1.0]`) and syncs `offset-nm`.
+> **Note on Offset Behavior:** Activating the leader, triggering an FDM init/reset, or changing `offset-factor` re-applies `default-distance-nm` to compute `offset-frac` (clamped to `[-1.0, 1.0]`) and syncs `offset-nm`; changing `lead-radius-nm` also resets the current episode so the new radius starts fresh. The offset is applied **along the route** relative to the circle intersection `C` (not straight toward the aircraft).
 
 > **Discontinuities & Auto-OFF:** Editing or replacing the Route Manager flight plan (`edited` / `flightplan-changed`) or repositioning the aircraft (`/sim/signals/reinit`) turns the leader `OFF`, resets episode state, and removes the model. Re-enable it manually to recalculate from the new state.
 
@@ -90,8 +90,9 @@ All properties live under `/addons/by-id/com.cholidis.flightgear.route-leader/`.
 | `default-model-prop` | string | `/sim/multiplay/default-model` | Property checked first for the leader 3D model path. |
 | `fallback-model-path` | string | `Models/Geometry/glider.ac` | Fallback 3D model path if `default-model-prop` is empty. |
 | `model-node-name` | string | `route-leader` | Name assigned to the `/models/model` node. |
-| `anchor-min-sep-m` | double | `5.0` | Configured episode anchor separation (m); currently unused/reserved in `addon-main.nas`. |
-| `episode-max-jump-nm` | double | `0.0` | Configured episode jump guard (NM); `episode_max_jump_m()` reads it, though the current selector does not apply a jump cap. |
+| `anchor-min-sep-m` | double | `5.0` | Minimum along-track separation (m) between episode anchors `A` and `B` before shifting `A ← B ← C`. |
+| `episode-max-jump-nm` | double | `0.0` | Maximum allowed candidate jump (NM) from `B`; `0.0` falls back to `lead-radius-nm`. Jumps beyond this limit are rejected while keeping `AB` and `B`. |
+| `slow-speed-kt` | double | `5.0` | Groundspeed threshold (kt): below this uses the `50%` route-cover split (`earliest` / `latest`); at or above uses `A → B → C` directional alignment. |
 | `polyline-dedup-ft` | double | `1.6` | Minimum step distance (ft) when caching route polyline points. |
 | `pitch-window-ft` | double | `656.0` | Look-back / look-ahead distance (ft) for pitch angle estimation. |
 | `update-hz` | double | `10.0` | Timer update rate in Hz (clamped by `min-update-hz` / `max-update-hz`). |
@@ -111,8 +112,10 @@ All properties live under `/addons/by-id/com.cholidis.flightgear.route-leader/`.
 ## Known Quirks & Field Notes
 
 * **Departure tip (Route Manager):** When launching directly on a runway, activating the leader right away can place it from the middle of the airport. Opening and closing **Autopilot → Route Manager** once before takeoff lets FlightGear assign the departure runway and generate a clean curved turn toward WP1; for this, avoid locking the departure runway in an external planner beforehand.
-* **Self-intersecting / loop routes:** Overlapping or tightly folded routes are still a best-effort case. `select_episode_raw_cum_m()` stabilizes them with deduplicated candidates, an end-hold guard, and a `50%` split scan at low groundspeed (`<= 5 kt`), but it does not perform full branch/direction tracking across arbitrary loops.
-* **Radius & corridor proximity:** If the active route is farther than `lead-radius-nm` from the aircraft, no leader is placed—staying near the planned corridor is part of normal operation.
+* **Tightly folded loops:** Overlapping or tightly folded routes can still be ambiguous if `lead-radius-nm` spans across multiple legs at once.
+* **Negative offset on U-turns / sharp bends:** `C` is found on a Euclidean circle of `lead-radius-nm`, whereas `offset-nm` shifts **along the route** from `C`. On a U-shape or sharp bend where `C` lies abeam (e.g., 9 o'clock), a negative offset moves backward along the preceding leg, which can place the leader at a wider bearing (e.g., 10–11 o'clock) and farther in straight-line distance from the aircraft.
+* **Autopilot / Route Manager leg changes:** During autopilot leg transitions, FlightGear's Route Manager can occasionally drop or alter previous/current legs and waypoint altitude constraints, causing the leader's altitude to fall back to the next remaining constraint or making the leader disappear until the next waypoint. Simply re-activating the leader will not restore missing legs; **workaround:** reload the flight plan from disk in Route Manager before turning the leader back on.
+* **Radius & corridor proximity:** If the active route is farther than `lead-radius-nm` from the aircraft, no leader is placed. Staying near the planned corridor is part of the simulation's challenge.
 
 ---
 
