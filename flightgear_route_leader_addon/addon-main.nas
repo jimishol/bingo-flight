@@ -474,19 +474,26 @@ var RouteLeader = {
     on_reinit_signal: func(is_starting) {
         if (is_starting) {
             me.repositioning = 1;
-            me.reinit_pending_place = me.active ? 1 : 0;
-            me.reset_episode();
-            me.destroy_model_node();
+            me.reinit_pending_place = 0;
             if (me.active) {
-                me.set_status("Repositioning - resetting episode");
+                me.deactivate("Repositioning - leader turned off");
+            } else {
+                me.reset_episode();
+                me.destroy_model_node();
             }
             return;
         }
 
         me.repositioning = 0;
-        if (me.active and me.reinit_pending_place) {
-            me.reinit_pending_place = 0;
-            me.activate_or_place();
+    },
+
+    on_plan_event: func(reason) {
+        me.plan_hash = "";
+        if (me.active) {
+            me.deactivate(reason);
+        } else {
+            me.reset_episode();
+            me.destroy_model_node();
         }
     },
 
@@ -643,12 +650,13 @@ var RouteLeader = {
         var fp = flightplan();
         var new_hash = me.compute_plan_hash(fp);
         if (new_hash != old_hash) {
-            if (!me.ensure_cache()) {
-                var reason = (me.cache_reason != "") ? me.cache_reason : "Searching: waiting for flight plan";
-                me.clear_leader_model(reason, 1, 1);
-                return;
+            me.plan_hash = "";
+            if (me.active) {
+                me.deactivate("Flight plan changed - leader turned off");
+            } else {
+                me.reset_episode();
+                me.destroy_model_node();
             }
-            me.update();
         }
     },
 
@@ -978,13 +986,13 @@ var main = func(addon) {
         if (leader != nil) leader.apply_timer_rate();
     }, 0, 0);
 
-    foreach (var sig; [
-        "/autopilot/route-manager/signals/flightplan-changed",
-        "/autopilot/route-manager/signals/edited"
+    foreach (var entry; [
+        { sig: "/autopilot/route-manager/signals/edited", reason: "Flight plan edited - leader turned off" },
+        { sig: "/autopilot/route-manager/signals/flightplan-changed", reason: "Flight plan changed - leader turned off" }
     ]) {
-        setlistener(sig, func {
-            if (leader != nil) leader.on_plan_changed();
-        }, 0, 0);
+        setlistener(entry.sig, func {
+            if (leader != nil) leader.on_plan_event(entry.reason);
+        }, 0, 1);
     }
 
     setlistener("/sim/signals/reinit", func(n) {
