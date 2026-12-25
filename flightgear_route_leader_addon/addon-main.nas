@@ -111,6 +111,9 @@ var RouteLeader = {
         m.suppress_active_listener = 0;
         m.syncing_offset = 0;
 
+        m.repositioning = 0;
+        m.reinit_pending_place = 0;
+
         m.model_node = nil;
 
         m.plan_hash = "";
@@ -456,6 +459,7 @@ var RouteLeader = {
 
     deactivate: func(reason, keep_intent=0) {
         me.active = 0;
+        me.reinit_pending_place = 0;
         me.reset_episode();
         me.destroy_model_node();
         setprop(BASE_PROP ~ "/active-label", "OFF");
@@ -464,6 +468,25 @@ var RouteLeader = {
         }
         if (reason != nil and reason != "") {
             me.set_status(reason);
+        }
+    },
+
+    on_reinit_signal: func(is_starting) {
+        if (is_starting) {
+            me.repositioning = 1;
+            me.reinit_pending_place = me.active ? 1 : 0;
+            me.reset_episode();
+            me.destroy_model_node();
+            if (me.active) {
+                me.set_status("Repositioning - resetting episode");
+            }
+            return;
+        }
+
+        me.repositioning = 0;
+        if (me.active and me.reinit_pending_place) {
+            me.reinit_pending_place = 0;
+            me.activate_or_place();
         }
     },
 
@@ -513,16 +536,15 @@ var RouteLeader = {
     select_episode_raw_cum_m: func(candidates) {
         if (candidates == nil or size(candidates) == 0) return nil;
 
-        var min_sep_m = math.max(0.5, math.abs(me.num_prop("anchor-min-sep-m", 5.0)));
-        var max_jump_m = me.episode_max_jump_m();
+        var gs_kt = num(getprop("/velocities/groundspeed-kt"));
+        if (gs_kt == nil) gs_kt = 0.0;
+        var slow = (math.abs(gs_kt) <= 5.0);
 
         # Fresh episode start (offset resets to default)
         if (!me.in_episode) {
             me.in_episode = 1;
             me.apply_default_distance(0);
             var start_c = candidates[size(candidates) - 1];
-            me.anchor_a_m = start_c;
-            me.anchor_b_m = nil;
             me.last_raw_cum_m = start_c;
             me.held_at_end = (me.total_dist_m - start_c <= 1.0) ? 1 : 0;
             return start_c;
@@ -544,55 +566,22 @@ var RouteLeader = {
             me.held_at_end = 0;
         }
 
-        # Filter out large episode jumps if any closer candidates exist
-        var pool = candidates;
-        if (me.last_raw_cum_m != nil and max_jump_m > 0.0) {
-            var near = [];
+        var chosen = candidates[size(candidates) - 1];
+
+        if (slow and me.total_dist_m > 1e-3) {
+            var half_dist_m = 0.5 * me.total_dist_m;
+            var first = candidates[0];
+            var low_mode = (first < half_dist_m) ? 1 : 0;
+            var best = first;
+
             foreach (var c; candidates) {
-                if (math.abs(c - me.last_raw_cum_m) <= max_jump_m) {
-                    append(near, c);
+                if (low_mode) {
+                    if (c < half_dist_m and c < best) best = c;
+                } else {
+                    if (c >= half_dist_m and c > best) best = c;
                 }
             }
-            if (size(near) > 0) pool = near;
-        }
-
-        var chosen = nil;
-
-        if (me.anchor_b_m == nil) {
-            # Still bootstrapping B: use latest candidate in pool
-            chosen = pool[size(pool) - 1];
-            if (me.anchor_a_m != nil and math.abs(chosen - me.anchor_a_m) >= min_sep_m) {
-                me.anchor_b_m = chosen;
-            }
-        } else {
-            var pa = me.sample_path(me.anchor_a_m);
-            var pb = me.sample_path(me.anchor_b_m);
-
-            if (pa != nil and pb != nil) {
-                var best_score = -1e9;
-                foreach (var c; pool) {
-                    var pc = me.sample_path(c);
-                    if (pc == nil) continue;
-                    var align = me.vec_alignment(pa, pb, pb, pc);
-                    if (align < -1.5) continue;
-                    var fwd_bonus = (c >= me.anchor_b_m - 1e-3) ? 0.05 : 0.0;
-                    var score = align + fwd_bonus;
-                    if (score > best_score) {
-                        best_score = score;
-                        chosen = c;
-                    }
-                }
-            }
-
-            if (chosen == nil) {
-                chosen = pool[size(pool) - 1];
-            }
-
-            # Shift rolling anchor (A <- B, B <- C) only when >= min_sep_m from B
-            if (math.abs(chosen - me.anchor_b_m) >= min_sep_m) {
-                me.anchor_a_m = me.anchor_b_m;
-                me.anchor_b_m = chosen;
-            }
+            chosen = best;
         }
 
         me.last_raw_cum_m = chosen;
@@ -607,6 +596,7 @@ var RouteLeader = {
         var err = [];
         call(func {
             me.active = 1;
+            me.reinit_pending_place = 0;
             me.reset_episode();
             me.set_active_prop(1);
 
@@ -636,7 +626,7 @@ var RouteLeader = {
     },
 
     refresh_if_active: func() {
-        if (me.active) {
+        if (me.active and !me.repositioning) {
             me.update_position();
         }
     },
@@ -798,7 +788,7 @@ var RouteLeader = {
     },
 
     update_position: func() {
-        if (!me.active or !me.ensure_cache()) return nil;
+        if (!me.active or me.repositioning or !me.ensure_cache()) return nil;
 
         var candidates = me.find_candidate_cums_m();
         if (size(candidates) == 0) {
@@ -909,6 +899,10 @@ var RouteLeader = {
             setprop(BASE_PROP ~ "/dbg", "inactive");
             return;
         }
+        if (me.repositioning) {
+            setprop(BASE_PROP ~ "/dbg", "reinit");
+            return;
+        }
         if (!me.ensure_cache()) {
             var reason = (me.cache_reason != "") ? me.cache_reason : "Searching: waiting for flight plan";
             me.clear_leader_model(reason, 1, 1);
@@ -951,6 +945,8 @@ var RouteLeader = {
 
     stop: func() {
         me.running = 0;
+        me.repositioning = 0;
+        me.reinit_pending_place = 0;
         if (me.timer != nil) me.timer.stop();
         me.deactivate("Stopped");
     }
@@ -990,6 +986,10 @@ var main = func(addon) {
             if (leader != nil) leader.on_plan_changed();
         }, 0, 0);
     }
+
+    setlistener("/sim/signals/reinit", func(n) {
+        if (leader != nil) leader.on_reinit_signal(n.getBoolValue());
+    }, 0, 0);
 
     setlistener("/sim/signals/fdm-initialized", func {
         if (leader != nil) {

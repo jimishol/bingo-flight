@@ -8,7 +8,7 @@
     <addon>
         <identifier type="string">com.cholidis.flightgear.route-leader</identifier>
         <name type="string">Route Leader</name>
-        <version type="string">0.1.0</version>
+        <version type="string">0.9.0</version>
 
         <authors>
             <author>
