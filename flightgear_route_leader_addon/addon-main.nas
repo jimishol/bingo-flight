@@ -125,6 +125,13 @@ var RouteLeader = {
         m.arrived_latched = 0;
         m.total_dist_m = 0.0;
 
+        # Episode state (raw intersections only)
+        m.in_episode = 0;
+        m.anchor_a_m = nil;
+        m.anchor_b_m = nil;
+        m.last_raw_cum_m = nil;
+        m.held_at_end = 0;
+
         m.timer = maketimer(0.1, m, func { me.update(); });
         m.timer.simulatedTime = 1;
 
@@ -149,6 +156,14 @@ var RouteLeader = {
 
     lead_radius_m: func() {
         return me.lead_radius_nm() * M_PER_NM;
+    },
+
+    episode_max_jump_m: func() {
+        var cfg_nm = me.num_prop("episode-max-jump-nm", 0.0);
+        if (cfg_nm != nil and cfg_nm > 0.0) {
+            return cfg_nm * M_PER_NM;
+        }
+        return me.lead_radius_m();
     },
 
     offset_factor: func() {
@@ -188,6 +203,15 @@ var RouteLeader = {
         setprop(BASE_PROP ~ "/offset-frac", me.default_offset_frac());
         me.syncing_offset = 0;
         me.sync_offset_from_frac(refresh, 1);
+    },
+
+    reset_episode: func() {
+        me.in_episode = 0;
+        me.anchor_a_m = nil;
+        me.anchor_b_m = nil;
+        me.last_raw_cum_m = nil;
+        me.held_at_end = 0;
+        me.arrived_latched = 0;
     },
 
     set_status: func(msg) {
@@ -305,9 +329,9 @@ var RouteLeader = {
             me.seg_bearings = [];
             me.dep_alt_seeded = 0;
             me.arr_alt_seeded = 0;
-            me.arrived_latched = 0;
             me.total_dist_m = 0.0;
             me.plan_hash = "";
+            me.reset_episode();
             me.cache_reason = (sz > 0)
                 ? "Need at least 3 WPs for corridor profile"
                 : "Searching: waiting for flight plan";
@@ -329,8 +353,8 @@ var RouteLeader = {
         me.seg_bearings = [];
         me.dep_alt_seeded = 0;
         me.arr_alt_seeded = 0;
-        me.arrived_latched = 0;
         me.total_dist_m = 0.0;
+        me.reset_episode();
 
         var dedup_ft = math.max(0.0, me.num_prop("polyline-dedup-ft", 1.6));
         var dedup_m = dedup_ft / FT_PER_M;
@@ -415,9 +439,12 @@ var RouteLeader = {
         }
     },
 
-    clear_leader_model: func(reason, keep_active=1) {
-        me.arrived_latched = 0;
+    clear_leader_model: func(reason, keep_active=1, reset_offset=0) {
+        me.reset_episode();
         me.destroy_model_node();
+        if (reset_offset) {
+            me.apply_default_distance(0);
+        }
         if (!keep_active) {
             me.active = 0;
             me.set_active_prop(0);
@@ -429,7 +456,7 @@ var RouteLeader = {
 
     deactivate: func(reason, keep_intent=0) {
         me.active = 0;
-        me.arrived_latched = 0;
+        me.reset_episode();
         me.destroy_model_node();
         setprop(BASE_PROP ~ "/active-label", "OFF");
         if (!keep_intent) {
@@ -440,13 +467,13 @@ var RouteLeader = {
         }
     },
 
-    find_lead_cum_m: func() {
+    find_candidate_cums_m: func() {
         var ulat = num(getprop("/position/latitude-deg")) or 0.0;
         var ulon = num(getprop("/position/longitude-deg")) or 0.0;
         var r_m = me.lead_radius_m();
 
         var n = size(me.points);
-        var latest_cum_m = nil;
+        var raw = [];
 
         for (var i = 0; i < n - 1; i += 1) {
             var a = me.points[i];
@@ -457,13 +484,122 @@ var RouteLeader = {
 
             var ts = circle_segment_ts(a_enu[0], a_enu[1], b_enu[0], b_enu[1], r_m);
             foreach (var t; ts) {
-                var d = a.cumdist_m + t * (b.cumdist_m - a.cumdist_m);
-                if (latest_cum_m == nil or d > latest_cum_m) {
-                    latest_cum_m = d;
-                }
+                append(raw, a.cumdist_m + t * (b.cumdist_m - a.cumdist_m));
             }
         }
-        return latest_cum_m;
+
+        if (size(raw) == 0) return [];
+
+        raw = sort(raw, func(x, y) { return x - y; });
+        var dedup = [raw[0]];
+        for (var i = 1; i < size(raw); i += 1) {
+            if (math.abs(raw[i] - dedup[size(dedup) - 1]) > 0.5) {
+                append(dedup, raw[i]);
+            }
+        }
+        return dedup;
+    },
+
+    vec_alignment: func(p0, p1, q0, q1) {
+        if (p0 == nil or p1 == nil or q0 == nil or q1 == nil) return -2.0;
+        var v1 = to_enu(p1.lat, p1.lon, p0.lat, p0.lon);
+        var v2 = to_enu(q1.lat, q1.lon, q0.lat, q0.lon);
+        var n1 = math.sqrt(v1[0] * v1[0] + v1[1] * v1[1]);
+        var n2 = math.sqrt(v2[0] * v2[0] + v2[1] * v2[1]);
+        if (n1 < 1e-3 or n2 < 1e-3) return -2.0;
+        return (v1[0] * v2[0] + v1[1] * v2[1]) / (n1 * n2);
+    },
+
+    select_episode_raw_cum_m: func(candidates) {
+        if (candidates == nil or size(candidates) == 0) return nil;
+
+        var min_sep_m = math.max(0.5, math.abs(me.num_prop("anchor-min-sep-m", 5.0)));
+        var max_jump_m = me.episode_max_jump_m();
+
+        # Fresh episode start (offset resets to default)
+        if (!me.in_episode) {
+            me.in_episode = 1;
+            me.apply_default_distance(0);
+            var start_c = candidates[size(candidates) - 1];
+            me.anchor_a_m = start_c;
+            me.anchor_b_m = nil;
+            me.last_raw_cum_m = start_c;
+            me.held_at_end = (me.total_dist_m - start_c <= 1.0) ? 1 : 0;
+            return start_c;
+        }
+
+        # Hold at F if previously at F and only backward intersections remain
+        if (me.held_at_end) {
+            var has_at_end = 0;
+            foreach (var c; candidates) {
+                if (me.total_dist_m - c <= 1.0) {
+                    has_at_end = 1;
+                    break;
+                }
+            }
+            if (!has_at_end) {
+                me.last_raw_cum_m = me.total_dist_m;
+                return me.total_dist_m;
+            }
+            me.held_at_end = 0;
+        }
+
+        # Filter out large episode jumps if any closer candidates exist
+        var pool = candidates;
+        if (me.last_raw_cum_m != nil and max_jump_m > 0.0) {
+            var near = [];
+            foreach (var c; candidates) {
+                if (math.abs(c - me.last_raw_cum_m) <= max_jump_m) {
+                    append(near, c);
+                }
+            }
+            if (size(near) > 0) pool = near;
+        }
+
+        var chosen = nil;
+
+        if (me.anchor_b_m == nil) {
+            # Still bootstrapping B: use latest candidate in pool
+            chosen = pool[size(pool) - 1];
+            if (me.anchor_a_m != nil and math.abs(chosen - me.anchor_a_m) >= min_sep_m) {
+                me.anchor_b_m = chosen;
+            }
+        } else {
+            var pa = me.sample_path(me.anchor_a_m);
+            var pb = me.sample_path(me.anchor_b_m);
+
+            if (pa != nil and pb != nil) {
+                var best_score = -1e9;
+                foreach (var c; pool) {
+                    var pc = me.sample_path(c);
+                    if (pc == nil) continue;
+                    var align = me.vec_alignment(pa, pb, pb, pc);
+                    if (align < -1.5) continue;
+                    var fwd_bonus = (c >= me.anchor_b_m - 1e-3) ? 0.05 : 0.0;
+                    var score = align + fwd_bonus;
+                    if (score > best_score) {
+                        best_score = score;
+                        chosen = c;
+                    }
+                }
+            }
+
+            if (chosen == nil) {
+                chosen = pool[size(pool) - 1];
+            }
+
+            # Shift rolling anchor (A <- B, B <- C) only when >= min_sep_m from B
+            if (math.abs(chosen - me.anchor_b_m) >= min_sep_m) {
+                me.anchor_a_m = me.anchor_b_m;
+                me.anchor_b_m = chosen;
+            }
+        }
+
+        me.last_raw_cum_m = chosen;
+        if (me.total_dist_m - chosen <= 1.0) {
+            me.held_at_end = 1;
+        }
+        return chosen;
     },
 
     activate_or_place: func() {
@@ -471,22 +607,21 @@ var RouteLeader = {
         var err = [];
         call(func {
             me.active = 1;
-            me.arrived_latched = 0;
+            me.reset_episode();
             me.set_active_prop(1);
 
             if (!me.ensure_cache()) {
                 var reason = (me.cache_reason != "") ? me.cache_reason : "Searching: waiting for flight plan";
-                me.clear_leader_model(reason, 1);
+                me.clear_leader_model(reason, 1, 1);
                 return;
             }
 
-            var cum_m = me.find_lead_cum_m();
-            if (cum_m == nil) {
-                me.clear_leader_model("Searching: no route crossing", 1);
+            var candidates = me.find_candidate_cums_m();
+            if (size(candidates) == 0) {
+                me.clear_leader_model("Searching: no route crossing", 1, 1);
                 return;
             }
 
-            me.apply_default_distance(0);
             me.create_model_node();
             me.update();
             ok = 1;
@@ -494,7 +629,7 @@ var RouteLeader = {
 
         if (size(err)) {
             print("RL activate error: ", err[0]);
-            me.clear_leader_model("Activation error (searching)", 1);
+            me.clear_leader_model("Activation error (searching)", 1, 1);
             return 0;
         }
         return ok;
@@ -520,7 +655,7 @@ var RouteLeader = {
         if (new_hash != old_hash) {
             if (!me.ensure_cache()) {
                 var reason = (me.cache_reason != "") ? me.cache_reason : "Searching: waiting for flight plan";
-                me.clear_leader_model(reason, 1);
+                me.clear_leader_model(reason, 1, 1);
                 return;
             }
             me.update();
@@ -665,11 +800,14 @@ var RouteLeader = {
     update_position: func() {
         if (!me.active or !me.ensure_cache()) return nil;
 
-        var cum_m = me.find_lead_cum_m();
-        if (cum_m == nil) {
-            me.clear_leader_model("Searching: no route crossing", 1);
+        var candidates = me.find_candidate_cums_m();
+        if (size(candidates) == 0) {
+            me.clear_leader_model("Searching: no route crossing", 1, 1);
             return nil;
         }
+
+        var raw_cum_m = me.select_episode_raw_cum_m(candidates);
+        if (raw_cum_m == nil) return nil;
 
         var r_m = me.lead_radius_m();
         var factor = me.offset_factor();
@@ -681,13 +819,13 @@ var RouteLeader = {
             me.arrived_latched = 0;
         }
 
-        var base_dist_m = me.arrived_latched ? me.total_dist_m : cum_m;
+        var base_dist_m = me.arrived_latched ? me.total_dist_m : raw_cum_m;
         var raw_dist_m = base_dist_m + frac * factor * r_m;
         var target_dist_m = clamp(raw_dist_m, 0.0, me.total_dist_m);
 
-        # Latch at F once reached with non-negative offset; stays latched until
-        # a negative offset scrubs back or no circle crossing remains.
-        if (target_dist_m >= me.total_dist_m - 1.0 and frac >= -1e-4) {
+        # Option A: Latch at F only when the raw intersection itself reaches F
+        # (slider clamping alone can preview F without mutating latch state).
+        if (raw_cum_m >= me.total_dist_m - 1.0 and frac >= -1e-4) {
             me.arrived_latched = 1;
         }
 
@@ -773,7 +911,7 @@ var RouteLeader = {
         }
         if (!me.ensure_cache()) {
             var reason = (me.cache_reason != "") ? me.cache_reason : "Searching: waiting for flight plan";
-            me.clear_leader_model(reason, 1);
+            me.clear_leader_model(reason, 1, 1);
             setprop(BASE_PROP ~ "/dbg", "cache-fail pts=" ~ size(me.points));
             return;
         }
@@ -800,14 +938,12 @@ var RouteLeader = {
 
     start: func() {
         if (me.running) {
-            me.arrived_latched = 0;
-            if (me.active) me.clear_leader_model("FDM reset - searching", 1);
-            me.apply_default_distance(0);
+            me.clear_leader_model("FDM reset - searching", 1, 1);
             me.apply_timer_rate();
             return;
         }
         me.running = 1;
-        me.arrived_latched = 0;
+        me.reset_episode();
         me.apply_default_distance(0);
         me.apply_timer_rate();
         me.timer.start();
