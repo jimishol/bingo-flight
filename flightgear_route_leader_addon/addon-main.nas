@@ -124,7 +124,6 @@ var RouteLeader = {
         m.seg_bearings = [];
         m.dep_alt_seeded = 0;
         m.arr_alt_seeded = 0;
-        m.arrived_latched = 0;
         m.total_dist_m = 0.0;
 
         # Episode state (raw intersections only)
@@ -132,7 +131,7 @@ var RouteLeader = {
         m.anchor_a_m = nil;
         m.anchor_b_m = nil;
         m.last_raw_cum_m = nil;
-        m.held_at_end = 0;
+        m.end_handoff_done = 0;
 
         m.timer = maketimer(0.1, m, func { me.update(); });
         m.timer.simulatedTime = 1;
@@ -158,6 +157,11 @@ var RouteLeader = {
 
     lead_radius_m: func() {
         return me.lead_radius_nm() * M_PER_NM;
+    },
+
+    endpoint_zone_m: func() {
+        var d_nm = math.abs(me.num_prop("default-distance-nm", 0.40));
+        return 2.0 * d_nm * M_PER_NM;
     },
 
     episode_max_jump_m: func() {
@@ -212,8 +216,7 @@ var RouteLeader = {
         me.anchor_a_m = nil;
         me.anchor_b_m = nil;
         me.last_raw_cum_m = nil;
-        me.held_at_end = 0;
-        me.arrived_latched = 0;
+        me.end_handoff_done = 0;
     },
 
     set_status: func(msg) {
@@ -562,24 +565,48 @@ var RouteLeader = {
             me.anchor_a_m = nil;
             me.anchor_b_m = start_c;
             me.last_raw_cum_m = start_c;
-            me.held_at_end = (me.total_dist_m - start_c <= 1.0) ? 1 : 0;
+            me.end_handoff_done = 0;
             return start_c;
         }
 
-        # Hold at F if previously at F and only backward intersections remain
-        if (me.held_at_end) {
-            var has_at_end = 0;
+        # If forward crossing just exited F, hand off to trailing intersection c_back
+        # and shift offset by (old_raw - c_back) so leader position stays continuous
+        # even when cross-track error makes F - c_back < 2 * R.
+        var r_m = me.lead_radius_m();
+        var end_tol_m = math.max(50.0, 0.15 * r_m);
+        if (!me.end_handoff_done and me.anchor_b_m != nil and (me.total_dist_m - me.anchor_b_m) <= end_tol_m) {
+            var has_near_end = 0;
             foreach (var c; candidates) {
-                if (me.total_dist_m - c <= 1.0) {
-                    has_at_end = 1;
+                if (c >= me.anchor_b_m - end_tol_m) {
+                    has_near_end = 1;
                     break;
                 }
             }
-            if (!has_at_end) {
-                me.last_raw_cum_m = me.total_dist_m;
-                return me.total_dist_m;
+            if (!has_near_end) {
+                var c_back = candidates[size(candidates) - 1];
+                var old_raw = (me.last_raw_cum_m != nil) ? me.last_raw_cum_m : me.anchor_b_m;
+                var gap_m = old_raw - c_back;
+                if (gap_m > 0.0 and gap_m <= 2.5 * r_m) {
+                    me.end_handoff_done = 1;
+
+                    var r_nm = me.lead_radius_nm();
+                    var factor = me.offset_factor();
+                    var cur_frac = clamp(me.num_prop("offset-frac", 0.0), -1.0, 1.0);
+                    var old_offset_nm = cur_frac * factor * r_nm;
+                    var new_offset_nm = (gap_m / M_PER_NM) + old_offset_nm;
+                    var new_frac = clamp(new_offset_nm / (factor * r_nm), -1.0, 1.0);
+
+                    me.syncing_offset = 1;
+                    setprop(BASE_PROP ~ "/offset-frac", new_frac);
+                    setprop(BASE_PROP ~ "/offset-nm", new_frac * factor * r_nm);
+                    me.syncing_offset = 0;
+
+                    me.anchor_a_m = nil;
+                    me.anchor_b_m = c_back;
+                    me.last_raw_cum_m = c_back;
+                    return c_back;
+                }
             }
-            me.held_at_end = 0;
         }
 
         # Keep only non-jump candidates relative to B; if none qualify, hold AB and B
@@ -658,9 +685,6 @@ var RouteLeader = {
         }
 
         me.last_raw_cum_m = chosen;
-        if (me.total_dist_m - chosen <= 1.0) {
-            me.held_at_end = 1;
-        }
         return chosen;
     },
 
@@ -854,21 +878,8 @@ var RouteLeader = {
         var factor = me.offset_factor();
         var frac = clamp(me.num_prop("offset-frac", 0.0), -1.0, 1.0);
 
-        # Pulling the slider negative releases the arrival latch so the leader
-        # can scrub backward along the route (descending/landing on profile).
-        if (me.arrived_latched and frac < -1e-4) {
-            me.arrived_latched = 0;
-        }
-
-        var base_dist_m = me.arrived_latched ? me.total_dist_m : raw_cum_m;
-        var raw_dist_m = base_dist_m + frac * factor * r_m;
+        var raw_dist_m = raw_cum_m + frac * factor * r_m;
         var target_dist_m = clamp(raw_dist_m, 0.0, me.total_dist_m);
-
-        # Option A: Latch at F only when the raw intersection itself reaches F
-        # (slider clamping alone can preview F without mutating latch state).
-        if (raw_cum_m >= me.total_dist_m - 1.0 and frac >= -1e-4) {
-            me.arrived_latched = 1;
-        }
 
         var sample = me.sample_path(target_dist_m);
         if (sample == nil) return nil;
@@ -899,6 +910,15 @@ var RouteLeader = {
 
         var ualt = num(getprop("/position/altitude-ft")) or 0.0;
         var alt_ft = me.interpolate_altitude(sample.dist_m, ualt);
+
+        var zone_m = me.endpoint_zone_m();
+        var d_end_start = math.max(0.0, me.total_dist_m - zone_m);
+        if (zone_m > 1e-3 and (sample.dist_m <= zone_m or sample.dist_m >= d_end_start)) {
+            var g_ft = ground_elev_ft(sample.lat, sample.lon);
+            if (g_ft != nil and alt_ft < g_ft + 0.1) {
+                alt_ft = g_ft + 0.1;
+            }
+        }
 
         var band_ft = math.max(1.0, math.abs(me.num_prop("alt-band-ft", 250.0)));
         var delta_ft = alt_ft - ualt;

@@ -27,7 +27,7 @@
         <pitch-window-ft type="double">656.0</pitch-window-ft>
 
         <!-- Update rate & corner-roll geometry -->
-        <update-hz type="double">10.0</update-hz>
+        <update-hz type="double">20.0</update-hz>
         <min-update-hz type="double">1.0</min-update-hz>
         <max-update-hz type="double">30.0</max-update-hz>
         <corner-full-angle-deg type="double">60.0</corner-full-angle-deg>
